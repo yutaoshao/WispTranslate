@@ -16,7 +16,7 @@ static void CheckSettings(Translator *app) {
     NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@".config/wisptranslate"];
     assert([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]);
     NSString *path = [folder stringByAppendingPathComponent:@"config.json"];
-    NSDictionary *original = @{@"base_url":@"https://api.example.com/v1", @"model":@"test-model"};
+    NSDictionary *original = @{@"base_url":@"https://long-workspace-name.example.com/compatible-mode/v1", @"model":@"test-model"};
     NSData *initial = [NSJSONSerialization dataWithJSONObject:original options:0 error:NULL];
     assert([initial writeToFile:path options:NSDataWritingWithoutOverwriting error:NULL]);
     [app showButton];
@@ -27,10 +27,21 @@ static void CheckSettings(Translator *app) {
     [app installStatusItem];
     NSStatusItem *item = [app valueForKey:@"_status"];
     assert(item.button.image.isTemplate && item.menu.numberOfItems == 3);
+    assert(NSEqualSizes(item.button.image.size, NSMakeSize(16,16)));
     assert([item.menu itemAtIndex:2].action == @selector(terminate:));
     [button rightMouseDown:click];
     Settings *settings = [app valueForKey:@"_settings"];
     assert(settings.window.visible && !button.window.visible);
+    NSTextField *base = [settings valueForKey:@"_base"];
+    assert(base.usesSingleLineMode);
+    assert([base.cell isScrollable]);
+    assert([base.toolTip isEqual:original[@"base_url"]]);
+    for (NSView *view in settings.window.contentView.subviews)
+        assert(NSContainsRect(settings.window.contentView.bounds, view.frame));
+    NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSZeroPoint
+        modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:2 clickCount:1 pressure:1];
+    [app handle:down];
+    assert([[app valueForKey:@"tracking"] boolValue]);
     NSComboBox *model = [settings valueForKey:@"_model"];
     NSPopUpButton *ui = [settings valueForKey:@"_ui"];
     NSPopUpButton *target = [settings valueForKey:@"_target"];
@@ -57,7 +68,14 @@ static void CheckSettings(Translator *app) {
     [[settings valueForKey:@"_cancel"] performClick:nil];
     [app menuNeedsUpdate:item.menu];
     assert([[item.menu itemAtIndex:0].title isEqual:@"设置…"]);
-    [item.menu performActionForItemAtIndex:0];
+    for (int i = 0; i < 5; i++) {
+        [item.menu performActionForItemAtIndex:0];
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+        while (!settings.window.visible && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        assert(settings.window.visible);
+        if (i < 4) [settings.window close];
+    }
     assert(ui.indexOfSelectedItem == 1);
     [target selectItemAtIndex:0];
     [ui selectItemAtIndex:0];

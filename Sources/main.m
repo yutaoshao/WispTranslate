@@ -1,4 +1,5 @@
 #import "Wisp.h"
+#import <os/log.h>
 #import <ApplicationServices/ApplicationServices.h>
 
 @interface ClickButton : NSButton
@@ -65,7 +66,10 @@
 @end
 
 static NSImage *MenuIcon(void) {
-    NSImage *icon = [NSImage imageWithSize:NSMakeSize(19,19) flipped:YES drawingHandler:^BOOL(NSRect __unused rect) {
+    NSImage *icon = [NSImage imageWithSize:NSMakeSize(16,16) flipped:YES drawingHandler:^BOOL(NSRect __unused rect) {
+        NSAffineTransform *scale = [NSAffineTransform transform];
+        [scale scaleBy:16.0 / 19.0];
+        [scale concat];
         NSBezierPath *path = [NSBezierPath bezierPath];
         path.lineWidth = 1.65;
         path.lineJoinStyle = NSLineJoinStyleRound;
@@ -124,6 +128,7 @@ static NSImage *MenuIcon(void) {
 
 - (void)openSettings {
     [self dismiss];
+    _tracking = NO;
     if (!_settings) _settings = [Settings new];
     [_settings present];
 }
@@ -247,7 +252,6 @@ static NSImage *MenuIcon(void) {
 }
 
 - (void)handle:(NSEvent *)event {
-    if (_settings.window.visible) return;
     NSPoint point = NSEvent.mouseLocation;
     if (event.type == NSEventTypeLeftMouseDown) {
         [self dismiss];
@@ -264,7 +268,10 @@ static NSImage *MenuIcon(void) {
     if (event.clickCount < 2 && hypot(point.x-_down.x, point.y-_down.y) < 5) return;
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
     NSUInteger token = _generation;
-    dispatch_async(_reader, ^{
+    // Web views may publish the selection just after mouse-up.
+    int64_t delay = [app.bundleIdentifier isEqual:@"com.openai.codex"] ? 35 * NSEC_PER_MSEC : 0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), _reader, ^{
+        if (!app.active) return;
         Selection *selection = [Selection readFor:app];
         if (!selection) return;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -281,6 +288,11 @@ static NSImage *MenuIcon(void) {
     });
 }
 
+- (void)openSettingsFromMenu:(id)sender {
+    // Let AppKit finish tracking the status menu before requesting focus.
+    dispatch_async(dispatch_get_main_queue(), ^{ [self openSettings]; });
+}
+
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [menu itemAtIndex:0].title = Wisp(@"Settings…", @"设置…");
     [menu itemAtIndex:2].title = Wisp(@"Quit WispTranslate", @"退出 WispTranslate");
@@ -292,7 +304,7 @@ static NSImage *MenuIcon(void) {
     [_status.button setAccessibilityLabel:@"WispTranslate"];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"WispTranslate"];
     menu.delegate = self;
-    [menu addItemWithTitle:@"" action:@selector(openSettings) keyEquivalent:@""].target = self;
+    [menu addItemWithTitle:@"" action:@selector(openSettingsFromMenu:) keyEquivalent:@""].target = self;
     [menu addItem:NSMenuItem.separatorItem];
     [menu addItemWithTitle:@"" action:@selector(terminate:) keyEquivalent:@""].target = NSApp;
     [self menuNeedsUpdate:menu];
@@ -302,15 +314,21 @@ static NSImage *MenuIcon(void) {
 - (void)startMonitoringIfAllowed {
     if (_reader) return;
     if (!AXIsProcessTrusted()) {
+        if (!_status.button.toolTip.length) os_log(OS_LOG_DEFAULT, "WispTranslate: Accessibility permission required");
         _status.button.toolTip = Wisp(@"WispTranslate · Enable Accessibility in System Settings",
                                        @"WispTranslate · 请在系统设置中开启辅助功能权限");
         return;
     }
     _status.button.toolTip = @"WispTranslate";
+    os_log(OS_LOG_DEFAULT, "WispTranslate: Accessibility granted");
     _reader = dispatch_queue_create("selection", DISPATCH_QUEUE_SERIAL);
-    [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
+    id monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
         NSEventMaskRightMouseDown | NSEventMaskKeyDown | NSEventMaskScrollWheel
         handler:^(NSEvent *event) { [self handle:event]; }];
+    if (!monitor) {
+        _reader = nil;
+        os_log_error(OS_LOG_DEFAULT, "WispTranslate: Mouse monitor unavailable");
+    }
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {

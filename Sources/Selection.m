@@ -18,6 +18,27 @@ static NSString *CleanText(id value) {
     return [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
+static NSString *WebSelection(AXUIElementRef element) {
+    // Chromium can expose a selection spanning multiple static text nodes only on the web area.
+    id node = (__bridge id)element;
+    for (int depth = 0; node && depth < 20; depth++) {
+        AXUIElementRef current = (__bridge AXUIElementRef)node;
+        NSString *role = Attribute(current, CFSTR("AXRole"));
+        if ([role isEqual:@"AXWindow"] || [role isEqual:@"AXApplication"]) break;
+        if ([role isEqual:@"AXWebArea"]) {
+            NSString *text = CleanText(Attribute(current, CFSTR("AXSelectedText")));
+            if (text.length) return text;
+            id range = Attribute(current, CFSTR("AXSelectedTextMarkerRange"));
+            CFTypeRef value = NULL;
+            if (range && AXUIElementCopyParameterizedAttributeValue(current, CFSTR("AXStringForTextMarkerRange"),
+                (__bridge CFTypeRef)range, &value) == kAXErrorSuccess) return CleanText(CFBridgingRelease(value));
+            break;
+        }
+        node = Attribute(current, CFSTR("AXParent"));
+    }
+    return nil;
+}
+
 @implementation Selection {
     id _element;
 }
@@ -26,6 +47,9 @@ static NSString *CleanText(id value) {
     if (!app || app.terminated) return nil;
     AXUIElementRef root = AXUIElementCreateApplication(app.processIdentifier);
     AXUIElementSetMessagingTimeout(root, 0.2);
+    BOOL codex = [app.bundleIdentifier isEqual:@"com.openai.codex"];
+    if (codex && ![Attribute(root, CFSTR("AXManualAccessibility")) boolValue])
+        AXUIElementSetAttributeValue(root, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
     id focused = Attribute(root, CFSTR("AXFocusedUIElement"));
     CFRelease(root);
     if (!focused || CFGetTypeID((__bridge CFTypeRef)focused) != AXUIElementGetTypeID()) return nil;
@@ -36,8 +60,10 @@ static NSString *CleanText(id value) {
         [Attribute(element, CFSTR("AXProtectedContent")) boolValue]) return nil;
 
     NSString *text = CleanText(Attribute(element, CFSTR("AXSelectedText")));
-    if (!text.length) {
-        // Only opt-in apps may offer a button without a readable selection.
+    if (!text.length && codex) text = WebSelection(element);
+    // Codex can expose focused web text without exposing the corresponding selection.
+    BOOL webText = codex && [@[@"AXWebArea", @"AXGroup", @"AXStaticText", @"AXTextArea", @"AXTextField", @"AXLink"] containsObject:role];
+    if (!text.length && !webText) {
         NSArray *apps = [NSUserDefaults.standardUserDefaults stringArrayForKey:@"CopyFallbackApps"];
         if (![apps containsObject:app.bundleIdentifier]) return nil;
     }

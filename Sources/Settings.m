@@ -25,12 +25,13 @@
 }
 
 - (void)loadWindow {
-    NSWindow *window = [[SettingsWindow alloc] initWithContentRect:NSMakeRect(0,0,426,356)
+    NSWindow *window = [[SettingsWindow alloc] initWithContentRect:NSMakeRect(0,0,496,356)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     self.window = window;
     window.releasedWhenClosed = NO;
     [window center];
     NSView *view = window.contentView;
+    window.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     _ui = [NSPopUpButton new];
     _target = [NSPopUpButton new];
     _ui.target = self;
@@ -40,6 +41,12 @@
     _model = [NSComboBox new];
     _model.completes = NO;
     _key = [NSSecureTextField new];
+    for (NSTextField *field in @[_base, _model, _key]) {
+        field.usesSingleLineMode = YES;
+        field.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        field.cell.scrollable = YES;
+    }
+    window.initialFirstResponder = _ui;
     NSArray *fields = @[_ui,_target,_base,_model,_key];
     NSMutableArray *labels = [NSMutableArray array];
     for (NSUInteger i = 0; i < fields.count; i++) {
@@ -49,24 +56,24 @@
         [view addSubview:label];
         [labels addObject:label];
         NSControl *field = fields[i];
-        field.frame = NSMakeRect(136,y,268,26);
+        field.frame = NSMakeRect(136,y,338,26);
         [view addSubview:field];
     }
     _labels = labels;
     NSBox *separator = [NSBox new];
     separator.boxType = NSBoxSeparator;
-    separator.frame = NSMakeRect(22,251,382,1);
+    separator.frame = NSMakeRect(22,251,452,1);
     [view addSubview:separator];
     _message = [NSTextField wrappingLabelWithString:@""];
-    _message.frame = NSMakeRect(22,63,382,58);
+    _message.frame = NSMakeRect(22,63,452,58);
     _message.font = [NSFont systemFontOfSize:12];
     [view addSubview:_message];
     _cancel = [NSButton buttonWithTitle:@"" target:self action:@selector(cancel:)];
     _save = [NSButton buttonWithTitle:@"" target:self action:@selector(save:)];
     _cancel.keyEquivalent = @"\033";
     _save.keyEquivalent = @"\r";
-    _cancel.frame = NSMakeRect(230,16,86,32);
-    _save.frame = NSMakeRect(318,16,86,32);
+    _cancel.frame = NSMakeRect(292,16,86,32);
+    _save.frame = NSMakeRect(388,16,86,32);
     [view addSubview:_cancel];
     [view addSubview:_save];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clearSecret:)
@@ -122,6 +129,7 @@ static void FillLanguages(NSPopUpButton *popup, NSString *value, NSString *chine
         FillLanguages(_ui, [defaults stringForKey:@"InterfaceLanguage"], @"zh");
         FillLanguages(_target, _original[@"target_language"], @"zh-Hans");
         _base.stringValue = _original[@"base_url"] ?: @"";
+        _base.toolTip = _base.stringValue;
         [_model removeAllItems];
         _model.stringValue = _original[@"model"] ?: @"";
         if (_model.stringValue.length) [_model addItemWithObjectValue:_model.stringValue];
@@ -136,8 +144,9 @@ static void FillLanguages(NSPopUpButton *popup, NSString *value, NSString *chine
             _message.stringValue = error.localizedDescription;
         }
     }
-    [NSApp activate];
     [self.window makeKeyAndOrderFront:nil];
+    [NSApp activate];
+    [self.window orderFrontRegardless];
 }
 
 - (void)save:(id)sender {
