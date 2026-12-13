@@ -4,7 +4,7 @@ A featherweight AI translator for macOS. Select text, click **Tr**, and read the
 
 Native Objective-C and AppKit. No third-party runtime, menu bar icon, clipboard polling or translation history. The app only contacts your provider when you click the button.
 
-[中文使用说明](#中文使用说明) · [Behavior and acceptance](docs/spec/behavior.md) · [MIT](LICENSE)
+[中文使用说明](#中文使用说明) · [MIT](LICENSE)
 
 ## Get started
 

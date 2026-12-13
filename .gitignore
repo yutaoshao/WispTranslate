@@ -3,3 +3,9 @@ build/
 *.app/
 config.json
 .env*
+
+# Local development notes
+/docs/spec/
+/docs/tasks/
+/docs/adr/
+/AGENTS.md
