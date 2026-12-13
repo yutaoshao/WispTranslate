@@ -1,6 +1,8 @@
 #import "Wisp.h"
 
 @interface Translation (HTTPIntegration)
+- (NSURLRequest *)requestForURL:(NSURL *)url model:(NSString *)model key:(NSString *)key
+                       language:(NSString *)language text:(NSString *)text;
 - (void)startRequest:(NSURLRequest *)request update:(TranslationUpdate)update;
 @end
 
@@ -32,6 +34,17 @@ int main(int argc, const char *argv[]) {
         if (argc < 2) return 2;
         NSURL *origin = [NSURL URLWithString:@(argv[1])];
         Translation *translation = [Translation new];
+        NSURL *provider = [NSURL URLWithString:@"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"];
+        for (NSURL *url in @[provider, origin]) {
+            for (NSString *model in @[@"qwen4-35b-a3b", @"other"]) {
+                NSURLRequest *built = [translation requestForURL:url model:model key:@"test" language:@"zh-Hans" text:@"Hello"];
+                NSDictionary *body = [NSJSONSerialization JSONObjectWithData:built.HTTPBody options:0 error:NULL];
+                if (![body[@"stream"] boolValue] || ![body[@"model"] isEqual:model]) return 1;
+                if ([url isEqual:provider] && [model isEqual:@"qwen4-35b-a3b"]) {
+                    if (![body[@"enable_thinking"] isEqual:@NO] || ![body[@"temperature"] isEqual:@0]) return 1;
+                } else if (body[@"enable_thinking"] || body[@"temperature"]) return 1;
+            }
+        }
         NSURLRequest *request = [NSURLRequest requestWithURL:[origin URLByAppendingPathComponent:@"success.sse"]];
         __block BOOL cancelledUpdate = NO;
         [translation startRequest:request update:^(__unused NSString *text, __unused BOOL done, __unused NSError *error) {

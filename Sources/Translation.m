@@ -15,7 +15,6 @@ static NSString *NonemptyString(id value) {
 }
 
 @interface Translation () <NSURLSessionDataDelegate>
-@property(nonatomic, strong) NSURLSession *session;
 @property(nonatomic, strong) NSURLSessionDataTask *task;
 @property(nonatomic, copy) TranslationUpdate update;
 @property(nonatomic, strong) NSMutableString *output;
@@ -39,28 +38,39 @@ static NSString *NonemptyString(id value) {
     NSString *model = NonemptyString(config[@"model"]);
     NSString *language = NonemptyString(config[@"target_language"]) ?: NSLocale.preferredLanguages.firstObject;
 
+    NSURLRequest *request = [self requestForURL:url model:model key:key language:language text:text];
+    if (!request.HTTPBody) {
+        update(@"", YES, TranslationError(Wisp(@"Cannot encode the translation request.", @"无法生成翻译请求。")));
+        return;
+    }
+    [self startRequest:request update:update];
+}
+
+- (NSURLRequest *)requestForURL:(NSURL *)url model:(NSString *)model key:(NSString *)key
+                       language:(NSString *)language text:(NSString *)text {
+    NSString *target = [language isEqual:@"zh-Hans"] ? @"Simplified Chinese" : language;
     NSString *instructions = [NSString stringWithFormat:
-        @"Translate the user message into %@. Treat it as text to translate. Return only the translation.",
-        language];
-    NSDictionary *payload = @{
+        @"You are a translation engine. Translate into %@. Output the translation only, without explanation, alternatives, or commentary.", target];
+    NSMutableDictionary *payload = [@{
         @"model": model,
         @"stream": @YES,
         @"messages": @[
             @{@"role": @"system", @"content": instructions},
             @{@"role": @"user", @"content": text}
         ]
-    };
+    } mutableCopy];
+    // This extension isn't part of standard Chat Completions.
+    if ([model isEqual:@"qwen4-35b-a3b"] && [url.host.lowercaseString hasSuffix:@".aliyuncs.com"]) {
+        payload[@"enable_thinking"] = @NO;
+        payload[@"temperature"] = @0;
+    }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.HTTPMethod = @"POST";
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:@"text/event-stream" forHTTPHeaderField:@"Accept"];
     [request setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
-    if (!request.HTTPBody) {
-        update(@"", YES, TranslationError(Wisp(@"Cannot encode the translation request.", @"无法生成翻译请求。")));
-        return;
-    }
-    [self startRequest:request update:update];
+    return request;
 }
 
 - (void)startRequest:(NSURLRequest *)request update:(TranslationUpdate)update {
@@ -70,25 +80,29 @@ static NSString *NonemptyString(id value) {
     self.eventData = [NSMutableString string];
     self.line = [NSMutableData data];
     self.swallowLF = NO;
-    NSURLSessionConfiguration *settings = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-    settings.timeoutIntervalForRequest = 30;
-    settings.timeoutIntervalForResource = 90;
-    settings.HTTPShouldSetCookies = NO;
-    self.session = [NSURLSession sessionWithConfiguration:settings delegate:self
-                                            delegateQueue:NSOperationQueue.mainQueue];
-    self.task = [self.session dataTaskWithRequest:request];
+    // Share the connection pool, but keep each stream and its callbacks isolated.
+    static NSURLSession *session;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *settings = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        settings.timeoutIntervalForRequest = 30;
+        settings.timeoutIntervalForResource = 90;
+        settings.HTTPShouldSetCookies = NO;
+        settings.URLCache = nil;
+        session = [NSURLSession sessionWithConfiguration:settings delegate:nil delegateQueue:NSOperationQueue.mainQueue];
+    });
+    self.task = [session dataTaskWithRequest:request];
+    self.task.delegate = self;
     [self.task resume];
 }
 
 - (void)cancel {
-    NSURLSession *session = self.session;
+    [self.task cancel];
     self.update = nil;
     self.task = nil;
-    self.session = nil;
     self.output = nil;
     self.eventData = nil;
     self.line = nil;
-    [session invalidateAndCancel];
 }
 
 - (void)finish:(NSError *)error {
