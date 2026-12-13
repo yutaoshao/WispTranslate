@@ -1,25 +1,31 @@
 BUILD ?= build
 APP = $(BUILD)/WispTranslate.app
 BIN = $(APP)/Contents/MacOS/WispTranslate
-CC = xcrun clang
-FLAGS = -Os -fobjc-arc -Wall -Wextra -Werror -mmacosx-version-min=14.0 -framework Cocoa -framework ApplicationServices -framework Security
+SRC = $(wildcard Sources/*.m)
+CC = xcrun clang -Os -fobjc-arc -Wall -Wextra -Werror -mmacosx-version-min=14.0 -ISources -framework Cocoa -framework ApplicationServices -framework Security
 
-.PHONY: all test
+.PHONY: all test install
 all: $(BIN)
 
-$(BIN): main.m Selection.m Selection.h Translation.m Translation.h Language.h Info.plist Makefile
+$(BIN): $(SRC) Sources/Wisp.h Sources/Info.plist Makefile
 	mkdir -p "$(@D)"
-	plutil -lint Info.plist
-	cp Info.plist "$(APP)/Contents/"
-	$(CC) $(FLAGS) main.m Selection.m Translation.m -o "$@"
+	cp Sources/Info.plist "$(APP)/Contents/"
+	$(CC) $(SRC) -o "$@"
 	strip -x "$@"
 	codesign --force --sign - "$(APP)"
 	codesign --verify --strict "$(APP)"
 
+install: all
+	mkdir -p "$(HOME)/Applications"
+	ditto "$(APP)" "$(HOME)/Applications/WispTranslate.app"
+	open "$(HOME)/Applications/WispTranslate.app"
+
 test: all
-	$(CC) $(FLAGS) -I. Tests/SelectionTests.m Selection.m -o "$(BUILD)/selection-tests"
+	$(CC) Tests/SelectionTests.m Sources/Selection.m -o "$(BUILD)/selection-tests"
 	"$(BUILD)/selection-tests"
-	$(CC) $(FLAGS) -I. Tests/PanelTests.m Selection.m Translation.m -o "$(BUILD)/panel-tests"
-	"$(BUILD)/panel-tests"
-	$(CC) $(FLAGS) -I. Tests/TranslationTests.m Translation.m -o "$(BUILD)/translation-tests"
+	$(CC) Tests/PanelTests.m $(filter-out Sources/main.m,$(SRC)) -o "$(BUILD)/panel-tests"
+	CFFIXED_USER_HOME="$$(mktemp -d "$(abspath $(BUILD))/panel-home.XXXXXXXX")" "$(BUILD)/panel-tests"
+	$(CC) Tests/TranslationTests.m Sources/Translation.m Sources/Config.m -o "$(BUILD)/translation-tests"
 	python3 Tests/translation_http.py "$(BUILD)/translation-tests"
+	$(CC) Tests/ConfigTests.m Sources/Config.m -o "$(BUILD)/config-tests"
+	"$(BUILD)/config-tests"

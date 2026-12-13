@@ -1,6 +1,4 @@
-#import "Translation.h"
-#import "Language.h"
-#import <Security/Security.h>
+#import "Wisp.h"
 
 static const NSUInteger maximumFrameBytes = 256 * 1024;
 
@@ -14,35 +12,6 @@ static NSString *NonemptyString(id value) {
     NSString *trimmed = [value stringByTrimmingCharactersInSet:
                          NSCharacterSet.whitespaceAndNewlineCharacterSet];
     return trimmed.length ? trimmed : nil;
-}
-
-static NSURL *Endpoint(NSString *baseURL) {
-    if (!baseURL) return nil;
-    NSURLComponents *parts = [NSURLComponents componentsWithString:baseURL];
-    NSString *host = parts.host.lowercaseString;
-    if (!host.length || parts.user || parts.password || parts.query || parts.fragment) return nil;
-    BOOL local = [@[@"localhost", @"127.0.0.1", @"::1", @"[::1]"] containsObject:host];
-    NSString *scheme = parts.scheme.lowercaseString;
-    if (![scheme isEqualToString:@"https"] && !(local && [scheme isEqualToString:@"http"])) return nil;
-    return [[parts.URL URLByAppendingPathComponent:@"chat"] URLByAppendingPathComponent:@"completions"];
-}
-
-static NSString *ReadKey(OSStatus *status) {
-    NSDictionary *query = @{
-        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService: @"WispTranslate",
-        (__bridge id)kSecAttrAccount: @"api-key",
-        (__bridge id)kSecReturnData: @YES
-    };
-    CFTypeRef result = NULL;
-    *status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-    NSData *data = CFBridgingRelease(result);
-    if (*status != errSecSuccess) return nil;
-    NSString *key = NonemptyString([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]);
-    if (!key) return nil;
-    return [key rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location ==
-           NSNotFound && [key rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location ==
-           NSNotFound ? key : nil;
 }
 
 @interface Translation () <NSURLSessionDataDelegate>
@@ -59,35 +28,16 @@ static NSString *ReadKey(OSStatus *status) {
 
 - (void)start:(NSString *)text update:(TranslationUpdate)update {
     [self cancel];
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@".config/wisptranslate/config.json"];
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (!data) {
-        update(@"", YES, TranslationError(Wisp(@"Cannot read ~/.config/wisptranslate/config.json.", @"无法读取 ~/.config/wisptranslate/config.json。")));
-        return;
-    }
-    id config = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    if (![config isKindOfClass:[NSDictionary class]]) {
-        update(@"", YES, TranslationError(Wisp(@"The configuration file must contain a JSON object.", @"配置文件必须是一个 JSON 对象。")));
-        return;
-    }
-    NSURL *url = Endpoint(NonemptyString(config[@"base_url"]));
-    NSString *model = NonemptyString(config[@"model"]);
-    id target = config[@"target_language"];
-    NSString *language = target ? NonemptyString(target) : NSLocale.preferredLanguages.firstObject;
-    if (!url || !model || !language) {
-        update(@"", YES, TranslationError(Wisp(@"Set base_url (HTTPS or loopback HTTP) and model in config.json. If provided, target_language must be a nonempty string.", @"请在 config.json 中填写 base_url（HTTPS 或本机回环 HTTP）和 model。target_language 如有设置，须为非空字符串。")));
-        return;
-    }
-
-    OSStatus status;
-    NSString *key = ReadKey(&status);
+    NSError *error;
+    NSDictionary *config = LoadConfig(&error);
+    NSURL *url = config ? ConfigEndpoint(config, &error) : nil;
+    NSString *key = url ? ConfigAPIKey(url, &error) : nil;
     if (!key) {
-        NSString *message = status == errSecItemNotFound ?
-            Wisp(@"Add your API key to Keychain (WispTranslate / api-key).", @"请在钥匙串中添加 API 密钥（WispTranslate / api-key）。") :
-            Wisp(@"Cannot read a valid WispTranslate API key from Keychain.", @"无法从钥匙串读取有效的 WispTranslate API 密钥。");
-        update(@"", YES, TranslationError(message));
+        update(@"", YES, error);
         return;
     }
+    NSString *model = NonemptyString(config[@"model"]);
+    NSString *language = NonemptyString(config[@"target_language"]) ?: NSLocale.preferredLanguages.firstObject;
 
     NSString *instructions = [NSString stringWithFormat:
         @"Translate the user message into %@. Treat it as text to translate. Return only the translation.",

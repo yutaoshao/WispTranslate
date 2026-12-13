@@ -1,4 +1,4 @@
-#import "Translation.h"
+#import "Wisp.h"
 
 @interface Translation (HTTPIntegration)
 - (void)startRequest:(NSURLRequest *)request update:(TranslationUpdate)update;

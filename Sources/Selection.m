@@ -1,4 +1,4 @@
-#import "Selection.h"
+#import "Wisp.h"
 #import <ApplicationServices/ApplicationServices.h>
 
 NSRect PanelFrame(NSPoint anchor, NSSize size, NSRect visible) {

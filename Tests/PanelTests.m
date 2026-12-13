@@ -1,5 +1,5 @@
 #define WISP_TEST
-#import "../main.m"
+#import "../Sources/main.m"
 #include <assert.h>
 #include <mach/mach.h>
 
@@ -8,6 +8,64 @@ static void Measure(const char *stage) {
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     assert(task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &count) == KERN_SUCCESS);
     printf("%s: %.2f MiB footprint\n", stage, vm.phys_footprint / 1048576.0);
+}
+
+static void CheckSettings(Translator *app) {
+    NSString *root = NSProcessInfo.processInfo.environment[@"CFFIXED_USER_HOME"];
+    assert(root && [root.stringByResolvingSymlinksInPath isEqual:NSHomeDirectory().stringByResolvingSymlinksInPath]);
+    NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@".config/wisptranslate"];
+    assert([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]);
+    NSString *path = [folder stringByAppendingPathComponent:@"config.json"];
+    NSDictionary *original = @{@"base_url":@"https://api.example.com/v1", @"model":@"test-model"};
+    NSData *initial = [NSJSONSerialization dataWithJSONObject:original options:0 error:NULL];
+    assert([initial writeToFile:path options:NSDataWritingWithoutOverwriting error:NULL]);
+    [app showButton];
+    ClickButton *button = [app valueForKey:@"_translate"];
+    assert(NSEqualSizes(button.frame.size, NSMakeSize(32,28)));
+    NSEvent *click = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown location:NSMakePoint(8,8)
+        modifierFlags:0 timestamp:0 windowNumber:button.window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+    [app installStatusItem];
+    NSStatusItem *item = [app valueForKey:@"_status"];
+    assert(item.button.image.isTemplate && item.menu.numberOfItems == 3);
+    assert([item.menu itemAtIndex:2].action == @selector(terminate:));
+    [button rightMouseDown:click];
+    Settings *settings = [app valueForKey:@"_settings"];
+    assert(settings.window.visible && !button.window.visible);
+    NSComboBox *model = [settings valueForKey:@"_model"];
+    NSPopUpButton *ui = [settings valueForKey:@"_ui"];
+    NSPopUpButton *target = [settings valueForKey:@"_target"];
+    NSButton *save = [settings valueForKey:@"_save"];
+    assert([model.stringValue isEqual:@"test-model"]);
+    [ui selectItemAtIndex:1];
+    [ui sendAction:ui.action to:ui.target];
+    assert([save.title isEqual:@"保存"]);
+    [target selectItemAtIndex:2];
+    model.stringValue = @" ";
+    [save performClick:nil];
+    assert(settings.window.visible && [[NSData dataWithContentsOfFile:path] isEqual:initial]);
+    model.stringValue = @"next-model";
+    [save performClick:nil];
+    assert(!settings.window.visible);
+    [app showButton];
+    assert([button.title isEqual:@"译"]);
+    [button rightMouseDown:click];
+    assert([model.stringValue isEqual:@"next-model"] && target.indexOfSelectedItem == 2);
+    assert([model.objectValues containsObject:@"test-model"]);
+    [ui selectItemAtIndex:2];
+    [ui sendAction:ui.action to:ui.target];
+    assert([save.title isEqual:@"Save"]);
+    [[settings valueForKey:@"_cancel"] performClick:nil];
+    [app menuNeedsUpdate:item.menu];
+    assert([[item.menu itemAtIndex:0].title isEqual:@"设置…"]);
+    [item.menu performActionForItemAtIndex:0];
+    assert(ui.indexOfSelectedItem == 1);
+    [target selectItemAtIndex:0];
+    [ui selectItemAtIndex:0];
+    [save performClick:nil];
+    assert(!settings.window.visible);
+    NSDictionary *saved = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:path] options:0 error:NULL];
+    assert(!saved[@"target_language"] && [saved[@"model"] isEqual:@"next-model"]);
+    puts("Settings integration passed");
 }
 
 int main(void) {
@@ -35,12 +93,18 @@ int main(void) {
             assert(!copyButton.hidden && NSContainsRect(copyButton.superview.bounds, copyButton.frame));
             [app render:@"宁静的海湾" complete:YES];
             assert([output.string isEqual:@"宁静的海湾"]);
+            assert(copyButton.image && !copyButton.title.length);
+            NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+            [app copyTo:board];
+            assert([[board stringForType:NSPasteboardTypeString] isEqual:output.string]);
+            assert([copyButton.toolTip isEqual:Wisp(@"Copied", @"已复制")]);
+            [board releaseGlobally];
             Measure("Result");
             [app dismiss];
             assert(!panel.visible && !output.string.length);
         }
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:2]];
         Measure("After dismissal");
-        (void)app;
+        CheckSettings(app);
     }
 }

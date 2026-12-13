@@ -1,5 +1,4 @@
-#import "Selection.h"
-#import "Language.h"
+#import "Wisp.h"
 #include <assert.h>
 
 int main(void) {
@@ -9,7 +8,7 @@ int main(void) {
             for (NSValue *point in @[[NSValue valueWithPoint:area.origin],
                 [NSValue valueWithPoint:NSMakePoint(NSMaxX(area)+8,NSMaxY(area))]]) {
                 assert(NSContainsRect(area, PanelFrame(point.pointValue, NSMakeSize(320,374), area)));
-                assert(NSContainsRect(area, PanelFrame(point.pointValue, NSMakeSize(32,32), area)));
+                assert(NSContainsRect(area, PanelFrame(point.pointValue, NSMakeSize(32,28), area)));
             }
         }
         assert(NSScreen.screens.count);
