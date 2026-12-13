@@ -1,4 +1,4 @@
-BUILD ?= build
+BUILD ?= build/Local.noindex
 APP = $(BUILD)/WispTranslate.app
 BIN = $(APP)/Contents/MacOS/WispTranslate
 SRC = $(wildcard Sources/*.m)
@@ -7,9 +7,10 @@ CC = xcrun clang -Os -fobjc-arc -Wall -Wextra -Werror -mmacosx-version-min=14.0 
 .PHONY: all test install
 all: $(BIN)
 
-$(BIN): $(SRC) Sources/Wisp.h Sources/Info.plist Makefile
-	mkdir -p "$(@D)"
+$(BIN): $(SRC) Sources/Wisp.h Sources/Info.plist Sources/Wisp.icns Makefile
+	mkdir -p "$(@D)" "$(APP)/Contents/Resources"
 	cp Sources/Info.plist "$(APP)/Contents/"
+	cp Sources/Wisp.icns "$(APP)/Contents/Resources/"
 	$(CC) $(SRC) -o "$@"
 	strip -x "$@"
 	codesign --force --sign - "$(APP)"

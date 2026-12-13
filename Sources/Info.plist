@@ -4,6 +4,7 @@
 <key>CFBundleIdentifier</key><string>io.github.yutaoshao.WispTranslate</string>
 <key>CFBundleExecutable</key><string>WispTranslate</string>
 <key>CFBundleName</key><string>WispTranslate</string>
+<key>CFBundleIconFile</key><string>Wisp.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
