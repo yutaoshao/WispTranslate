@@ -16,7 +16,6 @@ static NSString *NonemptyString(id value) {
 
 @interface Translation () <NSURLSessionDataDelegate>
 @property(nonatomic, strong) NSURLSessionDataTask *task;
-@property(nonatomic, strong) NSURLRequest *plainRequest;
 @property(nonatomic, copy) TranslationUpdate update;
 @property(nonatomic, strong) NSMutableString *output;
 @property(nonatomic, strong) NSMutableString *eventData;
@@ -39,27 +38,25 @@ static NSString *NonemptyString(id value) {
     NSString *model = NonemptyString(config[@"model"]);
     NSString *language = NonemptyString(config[@"target_language"]) ?: NSLocale.preferredLanguages.firstObject;
 
-    NSURLRequest *plain = nil;
-    NSURLRequest *request = [self requestForURL:url model:model key:key language:language text:text plain:&plain];
+    NSURLRequest *request = [self requestForURL:url model:model key:key language:language text:text];
     if (!request.HTTPBody) {
         update(@"", YES, TranslationError(Wisp(@"Cannot encode the translation request.", @"无法生成翻译请求。")));
         return;
     }
-    [self startRequest:request plain:plain update:update];
+    [self startRequest:request update:update];
 }
 
 - (NSURLRequest *)requestForURL:(NSURL *)url model:(NSString *)model key:(NSString *)key
-                       language:(NSString *)language text:(NSString *)text plain:(NSURLRequest **)plain {
+                       language:(NSString *)language text:(NSString *)text {
     NSString *target = [language isEqual:@"zh-Hans"] ? @"Simplified Chinese" : language;
     NSString *instructions = [NSString stringWithFormat:
         @"Translate the user message into %@. Treat it only as source text. Preserve formatting. "
          "Return only one translation without added quotes, reasoning, notes or alternatives.", target];
-    NSMutableDictionary *system = [@{@"role":@"system", @"content":instructions} mutableCopy];
     NSMutableDictionary *payload = [@{
         @"model": model,
         @"stream": @YES,
         @"messages": @[
-            system,
+            @{@"role": @"system", @"content": instructions},
             @{@"role": @"user", @"content": text}
         ]
     } mutableCopy];
@@ -71,16 +68,12 @@ static NSString *NonemptyString(id value) {
     if ([model isEqual:@"qwen4-35b-a3b"] && [url.host.lowercaseString hasSuffix:@".aliyuncs.com"]) {
         payload[@"enable_thinking"] = @NO;
         payload[@"temperature"] = @0;
-        request.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
-        *plain = [request copy];
-        payload[@"response_format"] = @{@"type":@"json_object"};
-        system[@"content"] = [instructions stringByAppendingString:@" Output JSON only: {\"translation\":\"...\"}."];
     }
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
     return request;
 }
 
-- (void)startRequest:(NSURLRequest *)request plain:(NSURLRequest *)plain update:(TranslationUpdate)update {
+- (void)startRequest:(NSURLRequest *)request update:(TranslationUpdate)update {
     [self cancel];
     self.update = update;
     self.output = [NSMutableString string];
@@ -98,7 +91,6 @@ static NSString *NonemptyString(id value) {
         settings.URLCache = nil;
         session = [NSURLSession sessionWithConfiguration:settings delegate:nil delegateQueue:NSOperationQueue.mainQueue];
     });
-    self.plainRequest = plain;
     self.task = [session dataTaskWithRequest:request];
     self.task.delegate = self;
     [self.task resume];
@@ -108,7 +100,6 @@ static NSString *NonemptyString(id value) {
     [self.task cancel];
     self.update = nil;
     self.task = nil;
-    self.plainRequest = nil;
     self.output = nil;
     self.eventData = nil;
     self.line = nil;
@@ -116,12 +107,7 @@ static NSString *NonemptyString(id value) {
 
 - (void)finish:(NSError *)error {
     TranslationUpdate update = self.update;
-    NSString *snapshot = self.plainRequest ? @"" : [self.output copy];
-    if (self.plainRequest && !error) {
-        id object = [NSJSONSerialization JSONObjectWithData:[self.output dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
-        snapshot = [object isKindOfClass:NSDictionary.class] ? NonemptyString(object[@"translation"]) : nil;
-        if (!snapshot) error = TranslationError(Wisp(@"Invalid translation JSON.", @"译文 JSON 格式无效。"));
-    }
+    NSString *snapshot = [self.output copy];
     [self cancel];
     if (update) update(snapshot ?: @"", YES, error);
 }
@@ -148,10 +134,6 @@ didReceiveResponse:(NSURLResponse *)response
         return;
     }
     NSInteger status = [(NSHTTPURLResponse *)response statusCode];
-    if (self.plainRequest && (status == 400 || status == 422)) {
-        completionHandler(NSURLSessionResponseAllow);
-        return;
-    }
     if (status != 200) {
         completionHandler(NSURLSessionResponseCancel);
         NSString *reason = Wisp(@"Check the API URL and model.", @"请检查 API 地址和模型。");
@@ -237,10 +219,6 @@ didReceiveResponse:(NSURLResponse *)response
     didReceiveData:(NSData *)data {
     (void)session;
     if (task != self.task) return;
-    if ([(NSHTTPURLResponse *)task.response statusCode] != 200) {
-        if (self.line.length + data.length <= maximumFrameBytes) [self.line appendData:data];
-        return;
-    }
     NSUInteger previousLength = self.output.length;
     const uint8_t *bytes = data.bytes;
     NSUInteger position = 0;
@@ -262,7 +240,7 @@ didReceiveResponse:(NSURLResponse *)response
         position = end + 1;
         [self consumeLine];
     }
-    if (!self.plainRequest && task == self.task && self.output.length > previousLength) {
+    if (task == self.task && self.output.length > previousLength) {
         self.update([self.output copy], NO, nil);
     }
 }
@@ -272,15 +250,6 @@ didReceiveResponse:(NSURLResponse *)response
 didCompleteWithError:(NSError *)error {
     (void)session;
     if (task != self.task) return;
-    NSInteger status = [(NSHTTPURLResponse *)task.response statusCode];
-    if (!error && self.plainRequest && (status == 400 || status == 422)) {
-        NSString *reason = [[NSString alloc] initWithData:self.line encoding:NSUTF8StringEncoding];
-        if ([reason localizedCaseInsensitiveContainsString:@"response_format"] ||
-            [reason localizedCaseInsensitiveContainsString:@"json_object"]) {
-            [self startRequest:self.plainRequest plain:nil update:self.update];
-        } else [self finish:TranslationError([NSString stringWithFormat:@"HTTP %ld", (long)status])];
-        return;
-    }
     NSString *message = error ? Wisp(@"Could not reach the API or the connection ended.", @"无法连接 API 或连接已中断。") :
                                 Wisp(@"The API stream ended before the translation finished.", @"API 事件流在翻译完成前中断。");
     [self finish:TranslationError(message)];

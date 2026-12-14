@@ -4,11 +4,11 @@
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center">macOS 14+ · OpenAI-compatible streaming Chat Completions · <a href="LICENSE">MIT</a></p>
 
-After launch, the source build used <strong>43.3 MiB</strong> at idle, about 1.8 MiB more than an AppKit app with just a menu bar icon. Both figures measure physical footprint on the same Mac mini running macOS 27.2.1.
+After launch, the source build used <strong>43.3 MiB</strong> at idle, about 1.8 MiB more than a native macOS app with just a menu bar icon. Both figures measure physical footprint on the same Mac mini running macOS 27.2.1.
 
-<p align="center"><a href="https://github.com/yutaoshao/WispTranslate/releases/download/v0.1.0/WispTranslate-0.1.0-arm64.zip"><strong>Download v0.1.0 for Apple Silicon</strong></a></p>
+<p align="center"><a href="https://github.com/yutaoshao/WispTranslate/releases/download/v0.1.1/WispTranslate-0.1.1-arm64.zip"><strong>Download v0.1.1 for Apple Silicon</strong></a></p>
 
-Unzip and move WispTranslate to Applications. This build is not notarized by Apple. If macOS blocks it, verify the [checksum](https://github.com/yutaoshao/WispTranslate/releases/download/v0.1.0/SHA256SUMS) before choosing **System Settings → Privacy & Security → Open Anyway**.
+Unzip and move WispTranslate to Applications. This build is not notarized by Apple. If macOS blocks it, verify the [checksum](https://github.com/yutaoshao/WispTranslate/releases/download/v0.1.1/SHA256SUMS) before choosing **System Settings → Privacy & Security → Open Anyway**.
 
 Grant Accessibility access, then open **文 A → Settings** in the menu bar to set your Base URL, model, API key and languages. Select text and click **Tr** to translate.
 
