@@ -1,6 +1,7 @@
 """Serve fixed SSE files over real loopback HTTP and run the translation integration test."""
 import functools
 import http.server
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,6 +12,12 @@ import threading
 
 class FixtureHandler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".sse": "text/event-stream"}
+
+    def do_GET(self):
+        if self.path in ("/json-unsupported", "/json-unrelated"):
+            self.send_error(400, "Unsupported response_format" if self.path == "/json-unsupported" else "Unknown model")
+            return
+        super().do_GET()
 
     def log_message(self, format, *args):
         pass
@@ -28,6 +35,9 @@ def run(test_binary):
               'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\r\r'
               'data: [DONE]\r\r'
         ).encode())
+        for name, content in [("ok", {"translation": "你好", "notes": "ignore"}), ("invalid", {"translation": []})]:
+            frame = {"choices": [{"delta": {"content": json.dumps(content)}}]}
+            (root / f"json-{name}.sse").write_text(f"data: {json.dumps(frame)}\n\ndata: [DONE]\n\n")
         (root / "incomplete.sse").write_bytes(part.encode())
         (root / "empty.sse").write_text("data: [DONE]\n\n", encoding="utf-8")
         (root / "invalid.sse").write_text("data: malformed JSON\n\n", encoding="utf-8")
