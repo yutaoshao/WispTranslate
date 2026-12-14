@@ -122,8 +122,8 @@ static NSImage *MenuIcon(void) {
     [_request cancel];
     _request = nil;
     _selection = nil;
-    [_panel orderOut:nil];
-    if (_output) _output.string = @"";
+    if (_panel.visible) [_panel orderOut:nil];
+    if (_output.string.length) _output.string = @"";
 }
 
 - (void)openSettings {
@@ -174,11 +174,12 @@ static NSImage *MenuIcon(void) {
 - (void)render:(NSString *)text complete:(BOOL)complete {
     if (!_scroll) {
         NSView *surface = _panel.contentView;
-        _scroll = [NSScrollView new];
+        _scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(15,36,288,26)];
         _scroll.drawsBackground = NO;
         _scroll.hasVerticalScroller = YES;
         _scroll.autohidesScrollers = YES;
         _output = [[NSTextView alloc] initWithFrame:NSMakeRect(0,0,280,30)];
+        _output.textColor = NSColor.labelColor;
         _output.editable = NO;
         _output.drawsBackground = NO;
         _output.font = [NSFont systemFontOfSize:15];
@@ -200,15 +201,12 @@ static NSImage *MenuIcon(void) {
     _copy.hidden = !complete;
     if (complete) [self resetCopy];
     _output.string = text;
-    _output.textColor = NSColor.labelColor;
-    CGFloat height = ceil([text boundingRectWithSize:NSMakeSize(268,CGFLOAT_MAX)
-        options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-        attributes:@{NSFontAttributeName:_output.font}].size.height) + 6;
+    NSLayoutManager *layout = _output.layoutManager;
+    [layout ensureLayoutForTextContainer:_output.textContainer];
+    CGFloat height = ceil([layout usedRectForTextContainer:_output.textContainer].size.height) + 6;
     height = MIN(MAX(height, 26), MIN(320, _visible.size.height - 60));
     [_panel setFrame:PanelFrame(_anchor, NSMakeSize(320,height+54), _visible) display:YES];
     _scroll.frame = NSMakeRect(15,36,288,height);
-    [_output setFrameSize:NSMakeSize(_scroll.contentSize.width, height)];
-    [_output.layoutManager ensureLayoutForTextContainer:_output.textContainer];
     [_output scrollRangeToVisible:NSMakeRange(0,0)];
 }
 
@@ -242,6 +240,7 @@ static NSImage *MenuIcon(void) {
             [self render:Wisp(@"No text copied. Select text you can copy and try again.", @"未取到文字，请重新选中可复制的文字后再试。") complete:NO];
             return;
         }
+        self->_selection = nil;
         self->_request = [Translation new];
         [self->_request start:text update:^(NSString *fullText, BOOL done, NSError *error) {
             if (token != self->_generation) return;

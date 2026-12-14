@@ -116,9 +116,9 @@ static NSString *NonemptyString(id value) {
 
 - (void)finish:(NSError *)error {
     TranslationUpdate update = self.update;
-    NSString *snapshot = self.plainRequest && error ? @"" : [self.output copy];
+    NSString *snapshot = self.plainRequest ? @"" : [self.output copy];
     if (self.plainRequest && !error) {
-        id object = [NSJSONSerialization JSONObjectWithData:[snapshot dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        id object = [NSJSONSerialization JSONObjectWithData:[self.output dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
         snapshot = [object isKindOfClass:NSDictionary.class] ? NonemptyString(object[@"translation"]) : nil;
         if (!snapshot) error = TranslationError(Wisp(@"Invalid translation JSON.", @"译文 JSON 格式无效。"));
     }
@@ -219,7 +219,7 @@ didReceiveResponse:(NSURLResponse *)response
         return;
     }
     if (!line.length && self.eventData.length) {
-        [self consumeEvent];
+        @autoreleasepool { [self consumeEvent]; }
         return;
     }
     if (![line hasPrefix:@"data:"]) return;

@@ -108,11 +108,16 @@ int main(void) {
             [app render:longText complete:YES];
             NSTextView *output = [app valueForKey:@"output"];
             assert(output.frame.size.height > output.enclosingScrollView.contentSize.height);
+            [output scrollRangeToVisible:NSMakeRange(longText.length - 1, 1)];
+            assert(NSMaxY(output.visibleRect) >= NSHeight(output.bounds) - 30);
+            NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+            [app copyTo:board];
+            assert([[board stringForType:NSPasteboardTypeString] isEqual:longText]);
             assert(!copyButton.hidden && NSContainsRect(copyButton.superview.bounds, copyButton.frame));
             [app render:@"宁静的海湾" complete:YES];
             assert([output.string isEqual:@"宁静的海湾"]);
+            assert(NSMinY(output.visibleRect) == 0 && NSHeight(panel.frame) < 100);
             assert(copyButton.image && !copyButton.title.length);
-            NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
             [app copyTo:board];
             assert([[board stringForType:NSPasteboardTypeString] isEqual:output.string]);
             assert([copyButton.toolTip isEqual:Wisp(@"Copied", @"已复制")]);
