@@ -1,19 +1,23 @@
 BUILD ?= build/Local.noindex
+IDENTITY = $(HOME)/.config/wisptranslate/signing-identity
 APP = $(BUILD)/WispTranslate.app
 BIN = $(APP)/Contents/MacOS/WispTranslate
 SRC = $(wildcard Sources/*.m)
 CC = xcrun clang -Os -fobjc-arc -Wall -Wextra -Werror -mmacosx-version-min=14.0 -ISources -framework Cocoa -framework ApplicationServices -framework Security
 
+.DELETE_ON_ERROR:
 .PHONY: all test install
 all: $(BIN)
 
-$(BIN): $(SRC) Sources/Wisp.h Sources/Info.plist Sources/Wisp.icns Makefile
+$(BIN): $(SRC) Sources/Wisp.h Sources/Info.plist Sources/Wisp.icns Makefile $(wildcard $(IDENTITY))
 	mkdir -p "$(@D)" "$(APP)/Contents/Resources"
 	cp Sources/Info.plist "$(APP)/Contents/"
 	cp Sources/Wisp.icns "$(APP)/Contents/Resources/"
 	$(CC) $(SRC) -o "$@"
 	strip -x "$@"
-	codesign --force --sign - "$(APP)"
+	@identity=-; if test -f "$(IDENTITY)"; then \
+		identity=$$(cat "$(IDENTITY)") && printf '%s' "$$identity" | grep -Eq '^[[:xdigit:]]{40}$$' || exit 1; \
+	fi; codesign --force --sign "$$identity" --timestamp=none "$(APP)"
 	codesign --verify --strict "$(APP)"
 
 install: all

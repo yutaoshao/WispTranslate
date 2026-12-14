@@ -26,3 +26,5 @@ cd WispTranslate && make install
 ```
 
 Grant Accessibility access, then open **文 A → Settings** in the menu bar to set your Base URL, model, API key and languages. Select text and click **Tr** to translate.
+
+For consistent local signing across updates, store your signing identity’s SHA-1 fingerprint in `~/.config/wisptranslate/signing-identity`.

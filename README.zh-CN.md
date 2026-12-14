@@ -26,3 +26,5 @@ cd WispTranslate && make install
 ```
 
 开启辅助功能权限后，点击菜单栏「文 A → 设置」，填写 Base URL、模型和 API Key，选择界面语言和译文语言。选中文字，点击「译」即可翻译。
+
+如需在本机更新时沿用签名，将代码签名证书的 SHA-1 指纹写入 `~/.config/wisptranslate/signing-identity`。
