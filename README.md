@@ -4,6 +4,12 @@
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center">macOS 14+ · OpenAI-compatible streaming Chat Completions · <a href="LICENSE">MIT</a></p>
 
+<p align="center"><a href="https://github.com/yutaoshao/WispTranslate/releases/download/v0.1.0/WispTranslate-0.1.0-arm64.zip"><strong>Download v0.1.0 for Apple Silicon</strong></a></p>
+
+Unzip and move WispTranslate to Applications. This build is not notarized by Apple. If macOS blocks it, verify the [checksum](https://github.com/yutaoshao/WispTranslate/releases/download/v0.1.0/SHA256SUMS) before choosing **System Settings → Privacy & Security → Open Anyway**.
+
+Grant Accessibility access, then open **文 A → Settings** in the menu bar to set your Base URL, model, API key and languages. Select text and click **Tr** to translate.
+
 ## Install with AI
 
 Copy this prompt into an assistant that can run commands on your Mac.
@@ -18,13 +24,11 @@ model and save the settings. Store the key only in macOS Keychain.
 Guide me through granting Accessibility access.
 ```
 
-## Install manually
+## Build from source
 
 ```sh
 git clone https://github.com/yutaoshao/WispTranslate.git
 cd WispTranslate && make install
 ```
-
-Grant Accessibility access, then open **文 A → Settings** in the menu bar to set your Base URL, model, API key and languages. Select text and click **Tr** to translate.
 
 For consistent local signing across updates, store your signing identity’s SHA-1 fingerprint in `~/.config/wisptranslate/signing-identity`.

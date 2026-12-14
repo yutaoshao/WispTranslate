@@ -4,6 +4,12 @@
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 <p align="center">macOS 14+ · 兼容 OpenAI 的流式 Chat Completions 接口 · <a href="LICENSE">MIT</a></p>
 
+<p align="center"><a href="https://github.com/yutaoshao/WispTranslate/releases/download/v0.1.0/WispTranslate-0.1.0-arm64.zip"><strong>下载 v0.1.0（Apple 芯片）</strong></a></p>
+
+解压后将 WispTranslate 拖入「应用程序」。此版本未经 Apple 公证。若 macOS 阻止打开，请先核对[校验值](https://github.com/yutaoshao/WispTranslate/releases/download/v0.1.0/SHA256SUMS)，再到「系统设置 → 隐私与安全性」选择「仍要打开」。
+
+开启辅助功能权限后，点击菜单栏「文 A → 设置」，填写 Base URL、模型和 API Key，选择界面语言和译文语言。选中文字，点击「译」即可翻译。
+
 ## 用 AI 安装
 
 将下面的提示词复制给能操作 Mac 的 AI 助手。
@@ -18,13 +24,11 @@ https://github.com/yutaoshao/WispTranslate
 密钥仅存入 macOS 钥匙串，并引导我开启辅助功能权限。
 ```
 
-## 手动安装
+## 从源码构建
 
 ```sh
 git clone https://github.com/yutaoshao/WispTranslate.git
 cd WispTranslate && make install
 ```
-
-开启辅助功能权限后，点击菜单栏「文 A → 设置」，填写 Base URL、模型和 API Key，选择界面语言和译文语言。选中文字，点击「译」即可翻译。
 
 如需在本机更新时沿用签名，将代码签名证书的 SHA-1 指纹写入 `~/.config/wisptranslate/signing-identity`。
