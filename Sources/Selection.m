@@ -39,6 +39,30 @@ static NSString *WebSelection(AXUIElementRef element) {
     return nil;
 }
 
+// Some editors publish clipboard formats before the text is ready.
+void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningApplication *app,
+              void (^completion)(NSString *)) {
+    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.65;
+    __block NSInteger observed = before;
+    [NSTimer scheduledTimerWithTimeInterval:0.025 repeats:YES block:^(NSTimer *timer) {
+        NSInteger count = board.changeCount;
+        BOOL expired = NSProcessInfo.processInfo.systemUptime >= deadline;
+        if (!app.active || (observed != before && count != observed)) {
+            [timer invalidate];
+            return completion(nil);
+        }
+        // A clear without any formats is only the first phase of a WPS copy.
+        if (count != before && board.types.count) observed = count;
+        NSString *value = count == before ? nil : CleanText([board stringForType:NSPasteboardTypeString]);
+        if (!value.length && !expired) return;
+        [timer invalidate];
+        if (count == before || count != board.changeCount || !app.active) return completion(nil);
+        [board clearContents];
+        if (saved.count && ![board writeObjects:saved]) return completion(nil);
+        completion(value.length ? value : nil);
+    }];
+}
+
 @implementation Selection {
     id _element;
 }
@@ -51,6 +75,9 @@ static NSString *WebSelection(AXUIElementRef element) {
     if (codex && ![Attribute(root, CFSTR("AXManualAccessibility")) boolValue])
         AXUIElementSetAttributeValue(root, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
     id focused = Attribute(root, CFSTR("AXFocusedUIElement"));
+    BOOL wps = [app.bundleIdentifier isEqual:@"com.kingsoft.wpsoffice.mac"];
+    // WPS may expose only the document window, with no focused text control.
+    if (wps && !focused) focused = Attribute(root, CFSTR("AXFocusedWindow"));
     CFRelease(root);
     if (!focused || CFGetTypeID((__bridge CFTypeRef)focused) != AXUIElementGetTypeID()) return nil;
     AXUIElementRef element = (__bridge AXUIElementRef)focused;
@@ -60,10 +87,24 @@ static NSString *WebSelection(AXUIElementRef element) {
         [Attribute(element, CFSTR("AXProtectedContent")) boolValue]) return nil;
 
     NSString *text = CleanText(Attribute(element, CFSTR("AXSelectedText")));
-    if (!text.length && codex) text = WebSelection(element);
+    if (!text.length && (codex || [role isEqual:@"AXWebArea"] || [role isEqual:@"AXStaticText"]))
+        text = WebSelection(element);
+    BOOL hasRange = NO;
+    if (!text.length) {
+        id range = Attribute(element, CFSTR("AXSelectedTextRange"));
+        CFRange span;
+        if (range && CFGetTypeID((__bridge CFTypeRef)range) == AXValueGetTypeID() &&
+            AXValueGetValue((__bridge AXValueRef)range, kAXValueCFRangeType, &span) &&
+            span.location >= 0 && span.length > 0) {
+            hasRange = YES;
+            CFTypeRef value = NULL;
+            if (AXUIElementCopyParameterizedAttributeValue(element, CFSTR("AXStringForRange"),
+                (__bridge CFTypeRef)range, &value) == kAXErrorSuccess) text = CleanText(CFBridgingRelease(value));
+        }
+    }
     // Codex can expose focused web text without exposing the corresponding selection.
     BOOL webText = codex && [@[@"AXWebArea", @"AXGroup", @"AXStaticText", @"AXTextArea", @"AXTextField", @"AXLink"] containsObject:role];
-    if (!text.length && !webText) {
+    if (!text.length && !hasRange && !webText && !wps) {
         NSArray *apps = [NSUserDefaults.standardUserDefaults stringArrayForKey:@"CopyFallbackApps"];
         if (![apps containsObject:app.bundleIdentifier]) return nil;
     }
@@ -93,22 +134,13 @@ static NSString *WebSelection(AXUIElementRef element) {
         }
         [saved addObject:clone];
     }
-    if (before != board.changeCount) return completion(nil);
+    if (before != board.changeCount || !app.active) return completion(nil);
     for (int down = 1; down >= 0; down--) {
         CGEventRef key = CGEventCreateKeyboardEvent(NULL, 8, down);
         CGEventSetFlags(key, kCGEventFlagMaskCommand);
         CGEventPostToPid(self.pid, key);
         CFRelease(key);
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 160 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        NSInteger changed = board.changeCount;
-        if (changed == before || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != self.pid)
-            return completion(nil);
-        NSString *value = CleanText([board stringForType:NSPasteboardTypeString]);
-        if (changed != board.changeCount || !value.length) return completion(nil);
-        [board clearContents];
-        if (saved.count && ![board writeObjects:saved]) return completion(nil);
-        completion(value);
-    });
+    ReadCopy(board, before, saved, app, completion);
 }
 @end

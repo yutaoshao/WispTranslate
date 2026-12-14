@@ -143,7 +143,6 @@ static NSImage *MenuIcon(void) {
         _panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,32,28)
             styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
             backing:NSBackingStoreBuffered defer:NO];
-        _panel.level = NSFloatingWindowLevel;
         _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
                                     NSWindowCollectionBehaviorFullScreenAuxiliary;
         _panel.opaque = NO;
@@ -161,6 +160,9 @@ static NSImage *MenuIcon(void) {
         _translate.openSettings = ^{ [owner openSettings]; };
         [surface addSubview:_translate];
     }
+    // WPS places its PDF selection toolbar at the modal panel level.
+    BOOL wps = [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqual:@"com.kingsoft.wpsoffice.mac"];
+    _panel.level = wps ? NSModalPanelWindowLevel + 1 : NSFloatingWindowLevel;
     _translate.title = Wisp(@"Tr", @"译");
     _translate.toolTip = Wisp(@"Translate · Right-click for settings", @"翻译 · 右键打开设置");
     _scroll.hidden = _copy.hidden = YES;
@@ -237,7 +239,7 @@ static NSImage *MenuIcon(void) {
     void (^send)(NSString *) = ^(NSString *text) {
         if (token != self->_generation) return;
         if (!text.length) {
-            [self render:Wisp(@"Couldn’t read selection.", @"无法读取选中的文本。") complete:NO];
+            [self render:Wisp(@"No text copied. Select text you can copy and try again.", @"未取到文字，请重新选中可复制的文字后再试。") complete:NO];
             return;
         }
         self->_request = [Translation new];

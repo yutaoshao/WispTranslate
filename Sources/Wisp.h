@@ -13,6 +13,8 @@ static inline NSString *Wisp(NSString *english, NSString *chinese) {
 - (void)copyOnClick:(void (^)(NSString *))completion;
 @end
 
+void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningApplication *app,
+              void (^completion)(NSString *));
 NSRect PanelFrame(NSPoint anchor, NSSize size, NSRect visible);
 
 
