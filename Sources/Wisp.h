@@ -9,11 +9,12 @@ static inline NSString *Wisp(NSString *english, NSString *chinese) {
 @interface Selection : NSObject
 @property(nonatomic, readonly) NSString *text;
 @property(nonatomic, readonly) pid_t pid;
-+ (instancetype)readFor:(NSRunningApplication *)app;
++ (instancetype)readFor:(NSRunningApplication *)app at:(CGPoint)start;
+- (Selection *)confirmedFor:(NSRunningApplication *)app;
 - (void)copyOnClick:(void (^)(NSString *))completion;
 @end
 
-void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningApplication *app,
+void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningApplication *app, BOOL zed,
               void (^completion)(NSString *));
 NSRect PanelFrame(NSPoint anchor, NSSize size, NSRect visible);
 

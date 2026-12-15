@@ -41,7 +41,10 @@ static void CheckSettings(Translator *app) {
     NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSZeroPoint
         modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:2 clickCount:1 pressure:1];
     [app handle:down];
+    [app dismiss]; // A window can activate between mouse-down and mouse-up.
     assert([[app valueForKey:@"tracking"] boolValue]);
+    [app handle:click];
+    assert(![[app valueForKey:@"tracking"] boolValue]);
     NSComboBox *model = [settings valueForKey:@"_model"];
     NSPopUpButton *ui = [settings valueForKey:@"_ui"];
     NSPopUpButton *target = [settings valueForKey:@"_target"];

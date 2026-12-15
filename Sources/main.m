@@ -236,11 +236,11 @@ static NSImage *MenuIcon(void) {
     [self render:Wisp(@"Translating…", @"正在翻译…") complete:NO];
     void (^send)(NSString *) = ^(NSString *text) {
         if (token != self->_generation) return;
+        self->_selection = nil;
         if (!text.length) {
             [self render:Wisp(@"No text copied. Select text you can copy and try again.", @"未取到文字，请重新选中可复制的文字后再试。") complete:NO];
             return;
         }
-        self->_selection = nil;
         self->_request = [Translation new];
         [self->_request start:text update:^(NSString *fullText, BOOL done, NSError *error) {
             if (token != self->_generation) return;
@@ -248,32 +248,47 @@ static NSImage *MenuIcon(void) {
             if (done || error) self->_request = nil;
         }];
     };
-    if (_selection.text.length) send(_selection.text);
-    else [_selection copyOnClick:send];
+    Selection *selection = _selection;
+    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    dispatch_async(_reader, ^{
+        Selection *current = [selection confirmedFor:app];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (token != self->_generation) return;
+            if (!current || !app.active) return send(nil);
+            [current copyOnClick:send];
+        });
+    });
 }
 
 - (void)handle:(NSEvent *)event {
-    NSPoint point = NSEvent.mouseLocation;
     if (event.type == NSEventTypeLeftMouseDown) {
         [self dismiss];
-        _down = point;
+        _down = CGEventGetLocation(event.CGEvent);
         _tracking = YES;
         return;
     }
     if (event.type != NSEventTypeLeftMouseUp) {
+        if (event.type == NSEventTypeRightMouseDown || (event.type == NSEventTypeKeyDown && event.keyCode == 53))
+            _tracking = NO;
         if (event.type != NSEventTypeKeyDown || event.keyCode == 53 || !_translate.hidden) [self dismiss];
         return;
     }
     if (!_tracking) return;
     _tracking = NO;
-    if (event.clickCount < 2 && hypot(point.x-_down.x, point.y-_down.y) < 5) return;
+    CGPoint location = CGEventGetLocation(event.CGEvent);
+    if (event.clickCount < 2 && hypot(location.x-_down.x, location.y-_down.y) < 5) return;
+    NSPoint point = NSMakePoint(location.x, NSMaxY(NSScreen.screens.firstObject.frame) - location.y);
+    CGPoint start = _down;
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
     NSUInteger token = _generation;
-    // Web views may publish the selection just after mouse-up.
-    int64_t delay = [app.bundleIdentifier isEqual:@"com.openai.codex"] ? 35 * NSEC_PER_MSEC : 0;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), _reader, ^{
+    // A mouse-up can arrive before the source publishes the last selected character.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 35 * NSEC_PER_MSEC), _reader, ^{
         if (!app.active) return;
-        Selection *selection = [Selection readFor:app];
+        Selection *selection = [Selection readFor:app at:start];
+        if (!selection.text.length && app.active) {
+            [NSThread sleepForTimeInterval:0.045];
+            selection = [Selection readFor:app at:start];
+        }
         if (!selection) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token != self->_generation || !app.active) return;

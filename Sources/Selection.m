@@ -9,7 +9,7 @@ NSRect PanelFrame(NSPoint anchor, NSSize size, NSRect visible) {
 
 static id Attribute(AXUIElementRef element, CFStringRef name) {
     CFTypeRef value = NULL;
-    if (AXUIElementCopyAttributeValue(element, name, &value) != kAXErrorSuccess) return nil;
+    if (!element || AXUIElementCopyAttributeValue(element, name, &value) != kAXErrorSuccess) return nil;
     return CFBridgingRelease(value);
 }
 
@@ -18,29 +18,69 @@ static NSString *CleanText(id value) {
     return [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
-static NSString *WebSelection(AXUIElementRef element) {
-    // Chromium can expose a selection spanning multiple static text nodes only on the web area.
-    id node = (__bridge id)element;
-    for (int depth = 0; node && depth < 20; depth++) {
-        AXUIElementRef current = (__bridge AXUIElementRef)node;
-        NSString *role = Attribute(current, CFSTR("AXRole"));
-        if ([role isEqual:@"AXWindow"] || [role isEqual:@"AXApplication"]) break;
-        if ([role isEqual:@"AXWebArea"]) {
-            NSString *text = CleanText(Attribute(current, CFSTR("AXSelectedText")));
-            if (text.length) return text;
-            id range = Attribute(current, CFSTR("AXSelectedTextMarkerRange"));
-            CFTypeRef value = NULL;
-            if (range && AXUIElementCopyParameterizedAttributeValue(current, CFSTR("AXStringForTextMarkerRange"),
-                (__bridge CFTypeRef)range, &value) == kAXErrorSuccess) return CleanText(CFBridgingRelease(value));
-            break;
+static BOOL Protected(AXUIElementRef element) {
+    return element && ([Attribute(element, CFSTR("AXSubrole")) isEqual:@"AXSecureTextField"] ||
+                       [Attribute(element, CFSTR("AXProtectedContent")) boolValue]);
+}
+
+static NSString *SelectedText(AXUIElementRef element, NSValue **selectedRange) {
+    NSString *text = CleanText(Attribute(element, CFSTR("AXSelectedText")));
+    if (text.length) return text;
+    id range = Attribute(element, CFSTR("AXSelectedTextRange"));
+    CFRange span;
+    if (!range || CFGetTypeID((__bridge CFTypeRef)range) != AXValueGetTypeID() ||
+        !AXValueGetValue((__bridge AXValueRef)range, kAXValueCFRangeType, &span) ||
+        span.location < 0 || span.length <= 0) return nil;
+    *selectedRange = [NSValue valueWithRange:NSMakeRange(span.location, span.length)];
+    CFTypeRef value = NULL;
+    if (AXUIElementCopyParameterizedAttributeValue(element, CFSTR("AXStringForRange"),
+        (__bridge CFTypeRef)range, &value) != kAXErrorSuccess) return nil;
+    return CleanText(CFBridgingRelease(value));
+}
+
+static NSString *PageText(AXUIElementRef page) {
+    NSString *text = CleanText(Attribute(page, CFSTR("AXSelectedText")));
+    if (text.length) return text;
+    id range = Attribute(page, CFSTR("AXSelectedTextMarkerRange"));
+    CFTypeRef value = NULL;
+    if (!range || AXUIElementCopyParameterizedAttributeValue(page, CFSTR("AXStringForTextMarkerRange"),
+        (__bridge CFTypeRef)range, &value) != kAXErrorSuccess) return nil;
+    return CleanText(CFBridgingRelease(value));
+}
+
+static BOOL ContainsPoint(AXUIElementRef element, CGPoint point) {
+    id pos = Attribute(element, CFSTR("AXPosition")), size = Attribute(element, CFSTR("AXSize"));
+    CGRect frame;
+    return pos && size && CFGetTypeID((__bridge CFTypeRef)pos) == AXValueGetTypeID() &&
+        CFGetTypeID((__bridge CFTypeRef)size) == AXValueGetTypeID() &&
+        AXValueGetValue((__bridge AXValueRef)pos, kAXValueCGPointType, &frame.origin) &&
+        AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &frame.size) && CGRectContainsPoint(frame, point);
+}
+
+// Only use the standard Copy command. Never guess another menu action from its title alone.
+static id CopyCommand(pid_t pid) {
+    AXUIElementRef root = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(root, 0.2);
+    id bar = Attribute(root, CFSTR("AXMenuBar"));
+    CFRelease(root);
+    if (!bar) return nil;
+    for (id item in Attribute((__bridge AXUIElementRef)bar, CFSTR("AXChildren"))) {
+        NSString *title = Attribute((__bridge AXUIElementRef)item, CFSTR("AXTitle"));
+        if (![@[@"Edit", @"编辑", @"編輯"] containsObject:title]) continue;
+        for (id menu in Attribute((__bridge AXUIElementRef)item, CFSTR("AXChildren"))) {
+            for (id child in Attribute((__bridge AXUIElementRef)menu, CFSTR("AXChildren"))) {
+                AXUIElementRef entry = (__bridge AXUIElementRef)child;
+                if ([@[@"Copy", @"复制", @"拷贝", @"拷貝", @"複製"] containsObject:Attribute(entry, CFSTR("AXTitle"))] &&
+                    [[Attribute(entry, CFSTR("AXMenuItemCmdChar")) uppercaseString] isEqual:@"C"] &&
+                    [Attribute(entry, CFSTR("AXMenuItemCmdModifiers")) isEqual:@0]) return child;
+            }
         }
-        node = Attribute(current, CFSTR("AXParent"));
     }
     return nil;
 }
 
 // Some editors publish clipboard formats before the text is ready.
-void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningApplication *app,
+void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningApplication *app, BOOL zed,
               void (^completion)(NSString *)) {
     NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.65;
     __block NSInteger observed = before;
@@ -56,7 +96,18 @@ void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningAp
         NSString *value = count == before ? nil : CleanText([board stringForType:NSPasteboardTypeString]);
         if (!value.length && !expired) return;
         [timer invalidate];
-        if (count == before || count != board.changeCount || !app.active) return completion(nil);
+        if (count == before) return completion(nil);
+        // A caret in Zed copies a whole line. A real selection can also end in a newline.
+        if (zed) {
+            NSData *metadata = [board dataForType:@"zed-metadata"];
+            id spans = metadata ? [NSJSONSerialization JSONObjectWithData:metadata options:0 error:NULL] : nil;
+            if (![spans isKindOfClass:NSArray.class] || ![spans count]) value = nil;
+            else for (id span in spans) {
+                if (![span isKindOfClass:NSDictionary.class] || ![span[@"is_entire_line"] isEqual:@NO]) value = nil;
+            }
+        }
+        if ([board.types containsObject:NSPasteboardTypeFileURL] || board.pasteboardItems.count != 1) value = nil;
+        if (count != board.changeCount || !app.active) return completion(nil);
         [board clearContents];
         if (saved.count && ![board writeObjects:saved]) return completion(nil);
         completion(value.length ? value : nil);
@@ -64,64 +115,110 @@ void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningAp
 }
 
 @implementation Selection {
-    id _element;
+    id _window, _source, _copyCommand;
+    NSValue *_range;
+    CGPoint _start;
 }
 
-+ (instancetype)readFor:(NSRunningApplication *)app {
++ (instancetype)readFor:(NSRunningApplication *)app at:(CGPoint)start {
     if (!app || app.terminated) return nil;
     AXUIElementRef root = AXUIElementCreateApplication(app.processIdentifier);
     AXUIElementSetMessagingTimeout(root, 0.2);
     BOOL codex = [app.bundleIdentifier isEqual:@"com.openai.codex"];
     if (codex && ![Attribute(root, CFSTR("AXManualAccessibility")) boolValue])
         AXUIElementSetAttributeValue(root, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    id window = Attribute(root, CFSTR("AXFocusedWindow"));
     id focused = Attribute(root, CFSTR("AXFocusedUIElement"));
-    BOOL wps = [app.bundleIdentifier isEqual:@"com.kingsoft.wpsoffice.mac"];
-    // WPS may expose only the document window, with no focused text control.
-    if (wps && !focused) focused = Attribute(root, CFSTR("AXFocusedWindow"));
+    AXUIElementRef hit = NULL;
+    AXUIElementCopyElementAtPosition(root, start.x, start.y, &hit);
+    id node = CFBridgingRelease(hit);
     CFRelease(root);
-    if (!focused || CFGetTypeID((__bridge CFTypeRef)focused) != AXUIElementGetTypeID()) return nil;
-    AXUIElementRef element = (__bridge AXUIElementRef)focused;
+    BOOL wps = [app.bundleIdentifier isEqual:@"com.kingsoft.wpsoffice.mac"];
+    BOOL zed = [app.bundleIdentifier isEqual:@"dev.zed.Zed"];
+    AXUIElementRef focus = (__bridge AXUIElementRef)focused;
+    if (!window || CFGetTypeID((__bridge CFTypeRef)window) != AXUIElementGetTypeID() ||
+        (focused && CFGetTypeID((__bridge CFTypeRef)focused) != AXUIElementGetTypeID()) ||
+        Protected(focus)) return nil;
+    if (!node && focus && ContainsPoint(focus, start)) node = focused;
+    if (!node && (wps || zed) && ContainsPoint((__bridge AXUIElementRef)window, start)) node = window;
+    if (!node) return nil;
+
+    AXUIElementRef element = (__bridge AXUIElementRef)node;
     AXUIElementSetMessagingTimeout(element, 0.2);
     NSString *role = Attribute(element, CFSTR("AXRole"));
-    if (!role || [Attribute(element, CFSTR("AXSubrole")) isEqual:@"AXSecureTextField"] ||
-        [Attribute(element, CFSTR("AXProtectedContent")) boolValue]) return nil;
+    id owner = Attribute(element, CFSTR("AXWindow"));
+    if (!role || (owner && ![owner isEqual:window]) || Protected(element) ||
+        [@[@"AXButton", @"AXScrollBar", @"AXSlider", @"AXImage", @"AXMenuItem", @"AXToolbar",
+           @"AXSplitter", @"AXTitleBar"] containsObject:role]) return nil;
 
-    NSString *text = CleanText(Attribute(element, CFSTR("AXSelectedText")));
-    if (!text.length && (codex || [role isEqual:@"AXWebArea"] || [role isEqual:@"AXStaticText"]))
-        text = WebSelection(element);
-    BOOL hasRange = NO;
-    if (!text.length) {
-        id range = Attribute(element, CFSTR("AXSelectedTextRange"));
-        CFRange span;
-        if (range && CFGetTypeID((__bridge CFTypeRef)range) == AXValueGetTypeID() &&
-            AXValueGetValue((__bridge AXValueRef)range, kAXValueCFRangeType, &span) &&
-            span.location >= 0 && span.length > 0) {
-            hasRange = YES;
-            CFTypeRef value = NULL;
-            if (AXUIElementCopyParameterizedAttributeValue(element, CFSTR("AXStringForRange"),
-                (__bridge CFTypeRef)range, &value) == kAXErrorSuccess) text = CleanText(CFBridgingRelease(value));
+    // Empty text fields must not inherit a selection from a different editor.
+    BOOL field = [role isEqual:@"AXTextField"] || [role isEqual:@"AXTextArea"];
+    NSValue *range = nil;
+    NSString *text = SelectedText(element, &range);
+    id source = node;
+    // A web leaf may contain only one line. Stay within the page under the drag origin.
+    if (!field && ![role isEqual:@"AXWindow"]) {
+        for (int depth = 0; node && depth < 48; depth++) {
+            AXUIElementRef current = (__bridge AXUIElementRef)node;
+            NSString *kind = Attribute(current, CFSTR("AXRole"));
+            if (!kind || [kind isEqual:@"AXWindow"] || [kind isEqual:@"AXApplication"]) break;
+            if ([kind isEqual:@"AXTextField"] || [kind isEqual:@"AXTextArea"]) {
+                if (Protected(current)) return nil;
+                field = YES;
+                if (!text.length) {
+                    text = SelectedText(current, &range);
+                    source = node;
+                }
+                break;
+            }
+            if ([kind isEqual:@"AXWebArea"]) {
+                NSString *page = PageText(current);
+                if (page.length && (!text.length || [page containsString:text])) {
+                    text = page;
+                    source = node;
+                }
+                break;
+            }
+            node = Attribute(current, CFSTR("AXParent"));
         }
     }
-    // Codex can expose focused web text without exposing the corresponding selection.
-    BOOL webText = codex && [@[@"AXWebArea", @"AXGroup", @"AXStaticText", @"AXTextArea", @"AXTextField", @"AXLink"] containsObject:role];
-    if (!text.length && !hasRange && !webText && !wps) {
+    if (!field && !text.length && !range && focus && ![focused isEqual:source] && ContainsPoint(focus, start)) {
+        text = SelectedText(focus, &range);
+        if (text.length || range) source = focused;
+    }
+    if (!text.length && !range) {
+        BOOL webText = codex && [@[@"AXWebArea", @"AXGroup", @"AXStaticText", @"AXTextArea", @"AXTextField", @"AXLink"] containsObject:role];
         NSArray *apps = [NSUserDefaults.standardUserDefaults stringArrayForKey:@"CopyFallbackApps"];
-        if (![apps containsObject:app.bundleIdentifier]) return nil;
+        if ((!wps && !zed && !webText && ![apps containsObject:app.bundleIdentifier]) ||
+            (field && ![source isEqual:focused])) return nil;
+        source = focused ?: window;
     }
     Selection *selection = [Selection new];
     selection->_pid = app.processIdentifier;
     selection->_text = text;
-    selection->_element = focused;
+    selection->_start = start;
+    if (!text.length) selection->_range = range;
+    selection->_window = window;
+    selection->_source = source;
     return selection;
+}
+
+- (Selection *)confirmedFor:(NSRunningApplication *)app {
+    if (app.processIdentifier != _pid) return nil;
+    Selection *current = [Selection readFor:app at:_start];
+    if (!current || ![_window isEqual:current->_window] || ![_source isEqual:current->_source]) return nil;
+    if (_text.length && ![_text isEqual:current.text]) return nil;
+    if (!current.text.length) {
+        if (_range && ![_range isEqual:current->_range]) return nil;
+        current->_copyCommand = CopyCommand(_pid);
+    }
+    return current;
 }
 
 - (void)copyOnClick:(void (^)(NSString *))completion {
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
     if (app.processIdentifier != _pid) return completion(nil);
-    Selection *current = [Selection readFor:app];
-    if (!current || !CFEqual((__bridge CFTypeRef)_element, (__bridge CFTypeRef)current->_element))
-        return completion(nil);
-    if (current.text.length) return completion(current.text);
+    if (_text.length) return completion(_text);
 
     NSPasteboard *board = NSPasteboard.generalPasteboard;
     NSInteger before = board.changeCount;
@@ -135,12 +232,18 @@ void ReadCopy(NSPasteboard *board, NSInteger before, NSArray *saved, NSRunningAp
         [saved addObject:clone];
     }
     if (before != board.changeCount || !app.active) return completion(nil);
-    for (int down = 1; down >= 0; down--) {
-        CGEventRef key = CGEventCreateKeyboardEvent(NULL, 8, down);
-        CGEventSetFlags(key, kCGEventFlagMaskCommand);
-        CGEventPostToPid(self.pid, key);
-        CFRelease(key);
+    if (_copyCommand) {
+        AXUIElementRef item = (__bridge AXUIElementRef)_copyCommand;
+        if (![Attribute(item, CFSTR("AXEnabled")) boolValue] ||
+            AXUIElementPerformAction(item, CFSTR("AXPress")) != kAXErrorSuccess) return completion(nil);
+    } else {
+        for (int down = 1; down >= 0; down--) {
+            CGEventRef key = CGEventCreateKeyboardEvent(NULL, 8, down);
+            CGEventSetFlags(key, kCGEventFlagMaskCommand);
+            CGEventPostToPid(self.pid, key);
+            CFRelease(key);
+        }
     }
-    ReadCopy(board, before, saved, app, completion);
+    ReadCopy(board, before, saved, app, [app.bundleIdentifier isEqual:@"dev.zed.Zed"], completion);
 }
 @end
